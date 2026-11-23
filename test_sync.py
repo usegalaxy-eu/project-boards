@@ -1,8 +1,12 @@
+import io
+import json
+import os
 import unittest
+from unittest import mock
 
 import yaml
 
-from sync import plan_card, route
+from sync import gql, plan_card, route
 
 with open("boards.yml") as f:
     CFG = yaml.safe_load(f)
@@ -59,3 +63,16 @@ class Plan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Gql(unittest.TestCase):
+    def call(self, tolerate):
+        body = {"data": {"x": None}, "errors": [{"type": "FORBIDDEN"}]}
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t"}), \
+                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(body).encode())):
+            return gql("q", tolerate=tolerate)
+
+    def test_only_search_tolerates_forbidden(self):
+        self.assertEqual(self.call(True), {"x": None})
+        with self.assertRaises(RuntimeError):
+            self.call(False)  # a failed mutation must not count as a change

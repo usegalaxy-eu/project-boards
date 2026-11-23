@@ -27,8 +27,8 @@ query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { id url isDraft repository { nameWithOwner } projectItems(first: 20, includeArchived: true) { ...items } }
-      ... on Issue { id url repository { nameWithOwner } projectItems(first: 20, includeArchived: true) { ...items } }
+      ... on PullRequest { id url isDraft repository { nameWithOwner } projectItems(first: 100, includeArchived: true) { ...items } }
+      ... on Issue { id url repository { nameWithOwner } projectItems(first: 100, includeArchived: true) { ...items } }
     }
   }
 }
@@ -49,7 +49,7 @@ SET_STATUS = """mutation($p: ID!, $i: ID!, $f: ID!, $o: String!) {
 }"""
 
 
-def gql(query, **variables):
+def gql(query, tolerate=False, **variables):
     req = urllib.request.Request(
         API,
         json.dumps({"query": query, "variables": variables}).encode(),
@@ -59,8 +59,8 @@ def gql(query, **variables):
         body = json.load(r)
     if body.get("errors"):
         # Search results can point at boards in other orgs we may not read; those fields come back null.
-        # Anything else (or no data at all) is a real failure.
-        if not body.get("data") or any(e.get("type") not in ("FORBIDDEN", "NOT_FOUND") for e in body["errors"]):
+        # Only the search tolerates that; anything else (or no data at all) is a real failure.
+        if not tolerate or not body.get("data") or any(e.get("type") not in ("FORBIDDEN", "NOT_FOUND") for e in body["errors"]):
             raise RuntimeError(json.dumps(body["errors"]))
     return body["data"]
 
@@ -110,7 +110,7 @@ def plan_card(node, board, project_id):
 def search(query):
     after = None
     while True:
-        page = gql(SEARCH, q=query, after=after)["search"]
+        page = gql(SEARCH, tolerate=True, q=query, after=after)["search"]
         yield from (n for n in page["nodes"] if n)
         if not page["pageInfo"]["hasNextPage"]:
             return
