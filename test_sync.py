@@ -13,9 +13,16 @@ with open("boards.yml") as f:
 DEV = next(b for b in CFG["boards"] if b["name"] == "Dev Tasks")
 
 
-def pr(draft=False, status=None, archived=False, on_board=True):
-    items = [{"id": "I", "isArchived": archived, "project": {"id": "P"}, "status": status and {"name": status}}]
-    return {"__typename": "PullRequest", "isDraft": draft, "projectItems": {"nodes": items if on_board else []}}
+def pr(draft=False, status=None, on_board=True, was_on_board=False):
+    """A PR, and the board's active cards (status None = card without status)."""
+    node = {"__typename": "PullRequest", "id": "C", "isDraft": draft,
+            "timelineItems": {"nodes": [{"project": {"id": "P"}}] if was_on_board or on_board else []}}
+    return node, {"C": {"id": "I", "status": status}} if on_board else {}
+
+
+def plan(args, board=DEV):
+    node, cards = args
+    return plan_card(node, board, "P", cards)
 
 
 class Route(unittest.TestCase):
@@ -40,29 +47,28 @@ class Route(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_new_cards(self):
-        self.assertEqual(plan_card(pr(draft=True, on_board=False), DEV, "P"), (True, "In progress"))
-        self.assertEqual(plan_card(pr(on_board=False), DEV, "P"), (True, "In review"))
-        issue = {"__typename": "Issue", "projectItems": {"nodes": []}}
-        self.assertEqual(plan_card(issue, DEV, "P"), (True, None))
+        self.assertEqual(plan(pr(draft=True, on_board=False)), (True, "In progress"))
+        self.assertEqual(plan(pr(on_board=False)), (True, "In review"))
+        issue = {"__typename": "Issue", "id": "C", "timelineItems": {"nodes": [{}, {"project": None}]}}  # other events, unreadable board
+        self.assertEqual(plan_card(issue, DEV, "P", {}), (True, None))
 
     def test_moves_only_from_allowed_statuses(self):
-        self.assertEqual(plan_card(pr(status="🗂️ Backlog"), DEV, "P"), (False, "In review"))
-        self.assertEqual(plan_card(pr(status="👨🏻‍💻 In progress"), DEV, "P"), (False, "In review"))
-        self.assertEqual(plan_card(pr(status=None), DEV, "P"), (False, "In review"))
-        self.assertEqual(plan_card(pr(status="⛔️ Blocked"), DEV, "P"), (False, None))
-        self.assertEqual(plan_card(pr(status="✅ Done"), DEV, "P"), (False, None))
-        self.assertEqual(plan_card(pr(draft=True, status="👀 In review"), DEV, "P"), (False, None))  # never backwards
+        self.assertEqual(plan(pr(status="🗂️ Backlog")), (False, "In review"))
+        self.assertEqual(plan(pr(status="👨🏻‍💻 In progress")), (False, "In review"))
+        self.assertEqual(plan(pr(status=None)), (False, "In review"))
+        self.assertEqual(plan(pr(status="⛔️ Blocked")), (False, None))
+        self.assertEqual(plan(pr(status="✅ Done")), (False, None))
+        self.assertEqual(plan(pr(draft=True, status="👀 In review")), (False, None))  # never backwards
 
-    def test_leaves_archived_and_correct_cards_alone(self):
-        self.assertEqual(plan_card(pr(archived=True), DEV, "P"), (False, None))
-        self.assertEqual(plan_card(pr(status="👀 In review"), DEV, "P"), (False, None))
+    def test_leaves_archived_removed_and_correct_cards_alone(self):
+        # not among the active cards, but added before: archived or removed by hand
+        self.assertEqual(plan(pr(on_board=False, was_on_board=True)), (False, None))
+        self.assertEqual(plan(pr(status="👀 In review")), (False, None))
 
     def test_add_only_board_never_moves(self):
-        self.assertEqual(plan_card(pr(status="🗂️ Backlog"), dict(DEV, mode="add"), "P"), (False, None))
+        self.assertEqual(plan(pr(status="🗂️ Backlog"), dict(DEV, mode="add")), (False, None))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Gql(unittest.TestCase):
@@ -87,3 +93,7 @@ class Label(unittest.TestCase):
         self.assertFalse(skipped_by_label(self.node("PullRequest", ["code change"]), DEV))
         self.assertFalse(skipped_by_label(self.node("Issue", []), DEV))  # issues are not posts
         self.assertFalse(skipped_by_label(self.node("PullRequest", [], "galaxyproject/galaxy"), DEV))
+
+
+if __name__ == "__main__":
+    unittest.main()

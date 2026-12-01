@@ -27,13 +27,21 @@ query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { id url isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } projectItems(first: 100, includeArchived: true) { ...items } }
-      ... on Issue { id url repository { nameWithOwner } projectItems(first: 100, includeArchived: true) { ...items } }
+      ... on PullRequest { id url isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } timelineItems(last: 100, itemTypes: [ADDED_TO_PROJECT_V2_EVENT]) { nodes { ... on AddedToProjectV2Event { project { id } } } } }
+      ... on Issue { id url repository { nameWithOwner } timelineItems(last: 100, itemTypes: [ADDED_TO_PROJECT_V2_EVENT]) { nodes { ... on AddedToProjectV2Event { project { id } } } } }
     }
   }
 }
-fragment items on ProjectV2ItemConnection {
-  nodes { id isArchived project { id } status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } }
+"""
+
+# The board's active cards. Read from the board because an item in another org (galaxyproject) does not list
+# its cards on usegalaxy-eu boards. Archived cards are not listed here at all; see plan_card.
+CARDS = """
+query($id: ID!, $after: String) {
+  node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id content { ... on Issue { id } ... on PullRequest { id } }
+            status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } }
 }"""
 
 PROJECT = """
@@ -99,12 +107,15 @@ def skipped_by_label(node, board):
     return bool(label) and node["__typename"] == "PullRequest" and label not in {l["name"] for l in node["labels"]["nodes"]}
 
 
-def plan_card(node, board, project_id):
-    """What to do for one PR/issue on its board: (add?, target status or None)."""
-    item = next((i for i in (node["projectItems"] or {}).get("nodes", []) if i and i["project"]["id"] == project_id), None)
-    if item and item["isArchived"]:
-        return False, None  # someone archived it on purpose
-    current = ((item or {}).get("status") or {}).get("name")
+def plan_card(node, board, project_id, cards):
+    """What to do for one PR/issue on its board: (add?, target status or None).
+
+    cards maps content id -> active card ({"id", "status"}) on this board.
+    """
+    item = cards.get(node["id"])
+    if item is None and any((e.get("project") or {}).get("id") == project_id for e in node["timelineItems"]["nodes"] if e):
+        return False, None  # it was on this board before: someone archived or removed it on purpose
+    current = (item or {}).get("status")
     target = wanted_status(node, board)
     if target is None or matches(current, target):
         return item is None, None
@@ -125,7 +136,16 @@ def search(query):
 
 def load_project(ref):
     org, number = ref.split("/")
-    return gql(PROJECT, org=org, number=int(number))["organization"]["projectV2"]
+    project = gql(PROJECT, org=org, number=int(number))["organization"]["projectV2"]
+    project["cards"], after = {}, None
+    while True:
+        page = gql(CARDS, id=project["id"], after=after)["node"]["items"]
+        for i in page["nodes"]:
+            if i["content"]:  # draft issues have no content id
+                project["cards"][i["content"]["id"]] = {"id": i["id"], "status": (i["status"] or {}).get("name")}
+        if not page["pageInfo"]["hasNextPage"]:
+            return project
+        after = page["pageInfo"]["endCursor"]
 
 
 def option_id(project, name):
@@ -161,7 +181,7 @@ def main():
         if board["project"] not in projects:
             projects[board["project"]] = load_project(board["project"])
         project = projects[board["project"]]
-        add, target = plan_card(node, board, project["id"])
+        add, target = plan_card(node, board, project["id"], project["cards"])
         if not add and not target:
             continue
         option = option_id(project, target) if target else None  # checked in dry runs too
@@ -171,7 +191,7 @@ def main():
         if add:
             item_id = gql(ADD, p=project["id"], c=node["id"])["addProjectV2ItemById"]["item"]["id"]
         else:
-            item_id = next(i["id"] for i in node["projectItems"]["nodes"] if i and i["project"]["id"] == project["id"])
+            item_id = project["cards"][node["id"]]["id"]
         if target:
             gql(SET_STATUS, p=project["id"], i=item_id, f=project["field"]["id"], o=option)
 
