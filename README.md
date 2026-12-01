@@ -17,7 +17,7 @@ Every hour, `sync.py`:
 3. Adds it to that board if it is not there yet.
 4. On boards with `mode: status`, moves PRs: draft PRs to "In progress", ready PRs to "In review". It only moves a card that has no status or is in Backlog or In progress, so a card someone moved to Blocked or Ready stays where it is.
 
-It never closes anything and never sets Done; each board's own "Item closed" and "Pull request merged" rules do that. It leaves archived cards alone. To keep an item off a board, archive its card: a deleted card comes back on the next run.
+It never closes anything and never sets Done; each board's own "Item closed" and "Pull request merged" rules do that. It only adds an item that was never on the board, so a card that someone archived or removed stays away.
 
 ## Which repo goes where
 
