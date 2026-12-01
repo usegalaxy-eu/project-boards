@@ -40,7 +40,11 @@ CARDS = """
 query($id: ID!, $after: String) {
   node(id: $id) { ... on ProjectV2 { items(first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { id content { ... on Issue { id } ... on PullRequest { id } }
+    nodes { id creator { login }
+            content { __typename
+              ... on Issue { id url author { login } assignees(first: 10) { nodes { login } } }
+              ... on PullRequest { id url author { login } assignees(first: 10) { nodes { login } } }
+              ... on DraftIssue { title assignees(first: 10) { nodes { login } } } }
             status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
             owner: fieldValueByName(name: "Owner") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } }
 }"""
@@ -127,21 +131,32 @@ def plan_card(node, board, project_id, cards):
     return item is None, target
 
 
-def owner_of(node, people):
-    """The team member a card belongs to: the PR's author, else the first team member assigned."""
+def owner_of(node, people, creator=None):
+    """The team member a card belongs to: the PR's author, else the first team member assigned,
+    else the team member who added the card."""
     team = {p.lower(): p for p in people}
-    author = (node.get("author") or {}).get("login", "").lower()
-    if node["__typename"] == "PullRequest" and author in team:
+    author = ((node.get("author") or {}).get("login") or "").lower()
+    if node.get("__typename") == "PullRequest" and author in team:
         return team[author]
-    assigned = {a["login"].lower() for a in node["assignees"]["nodes"]}
-    return next((p for p in people if p.lower() in assigned), None)
+    assigned = {a["login"].lower() for a in (node.get("assignees") or {}).get("nodes", [])}
+    return next((p for p in people if p.lower() in assigned), None) or team.get((creator or "").lower())
 
 
 def owner_to_set(node, board, card, people):
     """The Owner to fill in, or None. A card's Owner that is already set (by hand or before) is kept."""
     if not board.get("set_owner") or (card or {}).get("owner"):
         return None
-    return owner_of(node, people)
+    return owner_of(node, people, (card or {}).get("creator"))
+
+
+def owner_option_id(project, board, owner):
+    """The Owner option for a login, or None. A new person without an option must not stop the whole sync."""
+    if not owner:
+        return None
+    found = next((o["id"] for o in (project.get("owner") or {}).get("options", []) if o["name"].lower() == owner.lower()), None)
+    if not found:
+        print(f"warning: {board['name']} has no Owner option {owner!r}, add it on the board", file=sys.stderr)
+    return found
 
 
 def search(query):
@@ -160,25 +175,26 @@ def load_project(ref):
     project = (gql(PROJECT, tolerate=True, org=org, number=int(number))["organization"] or {}).get("projectV2")
     if not project:
         sys.exit(f"{ref}: board not found")
-    project["cards"], after = {}, None
+    project["cards"], project["all_cards"], after = {}, [], None
     while True:
         page = gql(CARDS, id=project["id"], after=after)["node"]["items"]
         for i in page["nodes"]:
-            if i["content"]:  # draft issues have no content id
-                project["cards"][i["content"]["id"]] = {
-                    "id": i["id"], "status": (i["status"] or {}).get("name"), "owner": (i["owner"] or {}).get("name")}
+            card = {"id": i["id"], "status": (i["status"] or {}).get("name"), "owner": (i["owner"] or {}).get("name"),
+                    "content": i["content"] or {}, "creator": (i["creator"] or {}).get("login")}
+            project["all_cards"].append(card)
+            if card["content"].get("id"):  # draft issues have no content id
+                project["cards"][card["content"]["id"]] = card
         if not page["pageInfo"]["hasNextPage"]:
             return project
         after = page["pageInfo"]["endCursor"]
 
 
-def option_id(project, field, name):
-    label = {"field": "Status", "owner": "Owner"}[field]
-    if not project.get(field):
-        sys.exit(f"{project['title']}: the board has no single select field {label!r}")
-    found = [o["id"] for o in project[field]["options"] if matches(o["name"], name)]
+def option_id(project, name):
+    if not project.get("field"):
+        sys.exit(f"{project['title']}: the board has no single select field 'Status'")
+    found = [o["id"] for o in project["field"]["options"] if matches(o["name"], name)]
     if len(found) != 1:
-        sys.exit(f"{project['title']}: {label} {name!r} matches {len(found)} options, need exactly 1")
+        sys.exit(f"{project['title']}: Status {name!r} matches {len(found)} options, need exactly 1")
     return found[0]
 
 
@@ -209,14 +225,13 @@ def main():
             projects[board["project"]] = load_project(board["project"])
         project = projects[board["project"]]
         add, target = plan_card(node, board, project["id"], project["cards"])
-        card = project["cards"].get(node["id"])
-        owner = owner_to_set(node, board, card, cfg["people"]) if add or card else None
-        if not add and not target and not owner:
+        if not add and not target:
             continue
-        option = option_id(project, "field", target) if target else None  # checked in dry runs too
-        owner_option = option_id(project, "owner", owner) if owner else None
-        what = "add" if add else "move" if target else "set owner of"
-        lines.append(f"- {what} {node['url']} on {board['name']}" + (f" -> {target}" if target else "") + (f" (owner {owner})" if owner else ""))
+        option = option_id(project, target) if target else None  # checked in dry runs too
+        owner = owner_to_set(node, board, None, cfg["people"]) if add else None  # existing cards: see below
+        owner_option = owner_option_id(project, board, owner)
+        lines.append(f"- {'add' if add else 'move'} {node['url']} on {board['name']}" + (f" -> {target}" if target else "")
+                     + (f" (owner {owner})" if owner_option else ""))
         if not args.apply:
             continue
         if add:
@@ -225,8 +240,26 @@ def main():
             item_id = project["cards"][node["id"]]["id"]
         if target:
             gql(SET_OPTION, p=project["id"], i=item_id, f=project["field"]["id"], o=option)
-        if owner:
+        if owner_option:
             gql(SET_OPTION, p=project["id"], i=item_id, f=project["owner"]["id"], o=owner_option)
+
+    # Owner for every card already on the board, also ones the search above doesn't cover
+    # (older items, skipped repos, draft cards, cards added by hand).
+    for board in cfg["boards"]:
+        if not board.get("set_owner") or board["mode"] == "off":
+            continue
+        if board["project"] not in projects:
+            projects[board["project"]] = load_project(board["project"])
+        project = projects[board["project"]]
+        for card in project["all_cards"]:
+            owner = owner_to_set(card["content"], board, card, cfg["people"])
+            owner_option = owner_option_id(project, board, owner)
+            if not owner_option:
+                continue
+            name = card["content"].get("url") or f"draft card {card['content'].get('title')!r}"
+            lines.append(f"- set owner of {name} on {board['name']} (owner {owner})")
+            if args.apply:
+                gql(SET_OPTION, p=project["id"], i=card["id"], f=project["owner"]["id"], o=owner_option)
 
     head = f"{'Changed' if args.apply else 'Dry run, would change'}: {len(lines)} cards ({len(nodes)} open items checked, updated since {since})"
     report = "\n".join([head, *lines])
