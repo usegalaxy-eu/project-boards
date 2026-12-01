@@ -29,6 +29,8 @@ Each repo goes to the first board in `boards.yml` whose patterns match it. Right
 
 In galaxy-social only PRs labelled "code change" go to Dev Tasks; the others are social posts. A board that is `off` still claims its repos, so for example an `ansible-*` PR never lands on Dev Tasks. Repos outside our two orgs are only synced when listed by name. Never synced: the `skip_repos` list (tools-iuc, which the Tool Developers SIG board adds itself, `usegalaxy-eu/issues`, and the paper repos) and people's own personal repos.
 
+On Dev Tasks it also fills the "Owner" field when it is empty: the PR's author, or for issues the first team member assigned. GitHub's view filters can't filter by PR author, so use `owner:<login>` (or group by Owner) to see someone's work. A new person in `people` also needs an option in the Owner field.
+
 ## Add your group's board
 
 Edit `boards.yml` in a PR: add your board, the repos that belong to it, and pick a mode:

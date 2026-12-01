@@ -68,6 +68,9 @@ boards:
       - galaxyproject/*
       - usegalaxy-eu/*  # everything not claimed above
       # list outside repos by name; a pattern like */*galaxy* also catches forks and workshop repos
+    # Fill the board's "Owner" field (single select, one option per person in people) when it is empty:
+    # the PR's author, or the first team member assigned. Views can filter on it, e.g. owner:arash77.
+    set_owner: true
     # In these repos only PRs with this label are dev work; the others are content (social posts).
     pr_label:
       usegalaxy-eu/galaxy-social: code change
