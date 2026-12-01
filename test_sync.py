@@ -6,7 +6,7 @@ from unittest import mock
 
 import yaml
 
-from sync import gql, plan_card, route
+from sync import gql, plan_card, route, skipped_by_label
 
 with open("boards.yml") as f:
     CFG = yaml.safe_load(f)
@@ -76,3 +76,14 @@ class Gql(unittest.TestCase):
         self.assertEqual(self.call(True), {"x": None})
         with self.assertRaises(RuntimeError):
             self.call(False)  # a failed mutation must not count as a change
+
+
+class Label(unittest.TestCase):
+    def node(self, kind, labels, repo="usegalaxy-eu/galaxy-social"):
+        return {"__typename": kind, "repository": {"nameWithOwner": repo}, "labels": {"nodes": [{"name": l} for l in labels]}}
+
+    def test_galaxy_social_needs_code_change(self):
+        self.assertTrue(skipped_by_label(self.node("PullRequest", []), DEV))  # a social post
+        self.assertFalse(skipped_by_label(self.node("PullRequest", ["code change"]), DEV))
+        self.assertFalse(skipped_by_label(self.node("Issue", []), DEV))  # issues are not posts
+        self.assertFalse(skipped_by_label(self.node("PullRequest", [], "galaxyproject/galaxy"), DEV))

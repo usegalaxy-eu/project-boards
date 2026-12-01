@@ -27,7 +27,7 @@ query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { id url isDraft repository { nameWithOwner } projectItems(first: 100, includeArchived: true) { ...items } }
+      ... on PullRequest { id url isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } projectItems(first: 100, includeArchived: true) { ...items } }
       ... on Issue { id url repository { nameWithOwner } projectItems(first: 100, includeArchived: true) { ...items } }
     }
   }
@@ -93,6 +93,12 @@ def wanted_status(node, board):
     return rules["draft_pr"] if node["isDraft"] else rules["open_pr"]
 
 
+def skipped_by_label(node, board):
+    """In repos listed under pr_label, only PRs with that label count (the rest is content, like social posts)."""
+    label = {r.lower(): l for r, l in board.get("pr_label", {}).items()}.get(node["repository"]["nameWithOwner"].lower())
+    return bool(label) and node["__typename"] == "PullRequest" and label not in {l["name"] for l in node["labels"]["nodes"]}
+
+
 def plan_card(node, board, project_id):
     """What to do for one PR/issue on its board: (add?, target status or None)."""
     item = next((i for i in (node["projectItems"] or {}).get("nodes", []) if i and i["project"]["id"] == project_id), None)
@@ -150,7 +156,7 @@ def main():
     projects, lines = {}, []
     for node in sorted(nodes.values(), key=lambda n: n["url"]):
         board = route(node["repository"]["nameWithOwner"], cfg)
-        if not board or board["mode"] == "off":
+        if not board or board["mode"] == "off" or skipped_by_label(node, board):
             continue
         if board["project"] not in projects:
             projects[board["project"]] = load_project(board["project"])
