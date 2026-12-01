@@ -107,6 +107,12 @@ class Owner(unittest.TestCase):
         self.assertEqual(owner_of(self.node("Issue", "itisAliRH", ["davelopez"]), self.PEOPLE), "davelopez")  # issues: assignee
         self.assertIsNone(owner_of(self.node("Issue", "arash77", ["someone"]), self.PEOPLE))
 
+    def test_falls_back_to_who_added_the_card(self):
+        self.assertEqual(owner_of(self.node("Issue", "paulzierep"), self.PEOPLE, "DOMGZ"), "domgz")
+        self.assertIsNone(owner_of(self.node("Issue", "paulzierep"), self.PEOPLE, "bgruening"))  # nobody on the team
+        draft = {"__typename": "DraftIssue", "assignees": {"nodes": []}}
+        self.assertEqual(owner_of(draft, self.PEOPLE, "davelopez"), "davelopez")
+
     def test_keeps_an_owner_that_is_set(self):
         pr = self.node("PullRequest", "arash77")
         self.assertEqual(owner_to_set(pr, DEV, None, self.PEOPLE), "arash77")  # new card
