@@ -6,7 +6,7 @@ from unittest import mock
 
 import yaml
 
-from sync import gql, plan_card, route, skipped_by_label
+from sync import gql, owner_of, owner_to_set, plan_card, route, skipped_by_label
 
 with open("boards.yml") as f:
     CFG = yaml.safe_load(f)
@@ -93,6 +93,26 @@ class Label(unittest.TestCase):
         self.assertFalse(skipped_by_label(self.node("PullRequest", ["code change"]), DEV))
         self.assertFalse(skipped_by_label(self.node("Issue", []), DEV))  # issues are not posts
         self.assertFalse(skipped_by_label(self.node("PullRequest", [], "galaxyproject/galaxy"), DEV))
+
+
+class Owner(unittest.TestCase):
+    PEOPLE = ["arash77", "itisAliRH", "davelopez", "domgz"]
+
+    def node(self, kind, author, assignees=()):
+        return {"__typename": kind, "author": {"login": author}, "assignees": {"nodes": [{"login": a} for a in assignees]}}
+
+    def test_owner_of(self):
+        self.assertEqual(owner_of(self.node("PullRequest", "arash77", ["davelopez"]), self.PEOPLE), "arash77")  # author first
+        self.assertEqual(owner_of(self.node("PullRequest", "dannon", ["ItisAliRH"]), self.PEOPLE), "itisAliRH")
+        self.assertEqual(owner_of(self.node("Issue", "itisAliRH", ["davelopez"]), self.PEOPLE), "davelopez")  # issues: assignee
+        self.assertIsNone(owner_of(self.node("Issue", "arash77", ["someone"]), self.PEOPLE))
+
+    def test_keeps_an_owner_that_is_set(self):
+        pr = self.node("PullRequest", "arash77")
+        self.assertEqual(owner_to_set(pr, DEV, None, self.PEOPLE), "arash77")  # new card
+        self.assertEqual(owner_to_set(pr, DEV, {"owner": None}, self.PEOPLE), "arash77")
+        self.assertIsNone(owner_to_set(pr, DEV, {"owner": "davelopez"}, self.PEOPLE))
+        self.assertIsNone(owner_to_set(pr, dict(DEV, set_owner=False), None, self.PEOPLE))
 
 
 if __name__ == "__main__":
