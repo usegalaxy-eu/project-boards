@@ -68,6 +68,9 @@ boards:
       - galaxyproject/*
       - usegalaxy-eu/*  # everything not claimed above
       # list outside repos by name; a pattern like */*galaxy* also catches forks and workshop repos
+    # In these repos only PRs with this label are dev work; the others are content (social posts).
+    pr_label:
+      usegalaxy-eu/galaxy-social: code change
     status:
       draft_pr: In progress
       open_pr: In review

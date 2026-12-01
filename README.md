@@ -27,7 +27,7 @@ Each repo goes to the first board in `boards.yml` whose patterns match it. Right
 - Tools: `bgruening/galaxytools`, `usegalaxy-eu-tools`, the `docker-*` interactive tool images, ... Mode `off`, the board does not exist yet.
 - Dev Tasks: everything else in `galaxyproject/*` and `usegalaxy-eu/*`. Mode `status`.
 
-A board that is `off` still claims its repos, so for example an `ansible-*` PR never lands on Dev Tasks. Repos outside our two orgs are only synced when listed by name. Never synced: the `skip_repos` list (tools-iuc, which the Tool Developers SIG board adds itself, `usegalaxy-eu/issues`, and the paper repos) and people's own personal repos.
+In galaxy-social only PRs labelled "code change" go to Dev Tasks; the others are social posts. A board that is `off` still claims its repos, so for example an `ansible-*` PR never lands on Dev Tasks. Repos outside our two orgs are only synced when listed by name. Never synced: the `skip_repos` list (tools-iuc, which the Tool Developers SIG board adds itself, `usegalaxy-eu/issues`, and the paper repos) and people's own personal repos.
 
 ## Add your group's board
 
